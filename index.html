@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>三角的形狀 - V22 絕對鎖定版</title>
+<style>
+    /* --- 全局設定 --- */
+    :root {
+        --bg-main: #000000;
+        --bg-panel: #141414;
+        --bg-hover: #222222;
+        --text-white: #ffffff;
+        --text-visual: #81d4fa;   /* 藍色 (視覺劇情) */
+        --text-audio: #f48fb1;    /* 粉色 (音樂聽覺) */
+        --accent: #00d2ff;
+        --border: #333;
+        /* 設定樂譜的固定高度，防止縮放導致跑位 */
+        --score-height: 320px; 
+    }
+    body { margin: 0; background: var(--bg-main); color: var(--text-white); font-family: "Microsoft JhengHei", "Heiti TC", sans-serif; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    * { box-sizing: border-box; }
+    
+    /* 隱藏所有捲軸但保留滾動功能 */
+    ::-webkit-scrollbar { display: none; }
+    * { scrollbar-width: none; -ms-overflow-style: none; }
+
+    /* 頂部導航 */
+    .top-bar {
+        height: 40px; background: #111; border-bottom: 1px solid var(--border);
+        display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
+        flex-shrink: 0; z-index: 300;
+    }
+    .app-title { font-size: 14px; font-weight: bold; color: #fff; letter-spacing: 1px;}
+    
+    .toggle-score-btn {
+        background: #333; color: #fff; border: 1px solid #555; padding: 4px 12px; 
+        border-radius: 4px; cursor: pointer; font-size: 12px; display: flex; align-items: center; gap: 6px;
+    }
+    .toggle-score-btn.active { background: var(--accent); color: #000; border-color: var(--accent); font-weight: bold;}
+
+    /* 總譜抽屜 - 強制固定高度 */
+    .score-drawer {
+        height: 0; overflow: hidden; background: #222; position: relative;
+        transition: height 0.3s ease; flex-shrink: 0; z-index: 200;
+    }
+    .score-drawer.open { height: var(--score-height); border-bottom: 4px solid var(--accent); }
+    
+    /* 紅色指針 (絕對置中) */
+    .playhead-fixed {
+        position: absolute; left: 50%; top: 0; bottom: 0; 
+        width: 2px; background: #ff0000; z-index: 100; pointer-events: none;
+        box-shadow: 0 0 4px rgba(0,0,0,0.5);
+    }
+
+    /* 樂譜容器 */
+    #score-container { 
+        height: 100%; width: 100%; 
+        overflow-x: auto; overflow-y: hidden; 
+        position: relative; 
+        cursor: grab;
+        user-select: none;
+    }
+    #score-container.grabbing { cursor: grabbing; } 
+    
+    /* 樂譜圖片 - 關鍵修正：固定高度，讓寬度不再隨視窗變化 */
+    #score-img { 
+        height: 100%; width: auto; 
+        display: block; opacity: 0.95; pointer-events: none;
+        /* 由於高度鎖定，寬度就會固定，同步座標就不會跑掉 */
+        margin-left: 50vw; margin-right: 50vw; 
+    }
+
+    /* 主要工作區 */
+    .main-workspace {
+        flex: 1; overflow-y: auto; display: flex; flex-direction: column; 
+        padding: 20px; gap: 2px;
+        background: var(--bg-main);
+    }
+
+    /* 場景板塊 */
+    .scene-plate {
+        display: flex; background: var(--bg-panel); 
+        border: 1px solid var(--border); border-radius: 8px;
+        margin-bottom: 30px; position: relative; overflow: hidden;
+        flex-shrink: 0;
+    }
+
+    /* 左欄：大綱 */
+    .col-left {
+        width: 240px; min-width: 240px;
+        background: #181818; border-right: 1px solid var(--border);
+        z-index: 10;
+    }
+    .sticky-wrapper {
+        position: sticky; top: 0; padding: 25px 20px;
+        display: flex; flex-direction: column; gap: 10px;
+    }
+    .scene-header { font-size: 20px; font-weight: bold; color: #fff; line-height: 1.3; }
+    .scene-desc { font-size: 14px; color: #bbb; line-height: 1.6; white-space: pre-wrap; word-wrap: break-word;}
+    .scene-badge { 
+        display: inline-block; background: var(--accent); color: #000; 
+        font-size: 12px; font-weight: bold; padding: 4px 8px; border-radius: 4px; align-self: flex-start;
+    }
+
+    /* 右欄：詳細流 */
+    .col-right { flex: 1; display: flex; flex-direction: column; min-width: 400px; }
+
+    /* 動作行 */
+    .action-row {
+        display: grid; 
+        grid-template-columns: 70px 1fr 1fr; /* 時間 | 視覺 | 聽覺 */
+        gap: 20px;
+        padding: 20px 20px; border-bottom: 1px solid #333;
+        transition: 0.1s; cursor: pointer;
+        align-items: start;
+    }
+    .action-row:hover { background: var(--bg-hover); }
+    .action-row.active { background: #2a2a2a; border-left: 4px solid var(--accent); }
+
+    /* 內容樣式 - 強制對齊 */
+    .cell-time { 
+        font-family: monospace; font-size: 13px; font-weight: bold; 
+        color: #888; text-align: right; padding-top: 4px;
+    }
+    .cell-visual { 
+        font-size: 16px; line-height: 1.6; color: var(--text-visual); 
+        white-space: pre-wrap; word-break: break-word; font-weight: 500;
+        margin: 0; padding: 0;
+        text-align: left;
+    }
+    .cell-audio { 
+        font-size: 16px; line-height: 1.6; color: var(--text-audio); 
+        white-space: pre-wrap; word-break: break-word; font-weight: 500;
+        display: flex; flex-direction: column; 
+        gap: 0px; /* 移除間隙，讓圖片緊貼 */
+        margin: 0; padding: 0;
+        text-align: left;
+    }
+
+    /* 縮圖樣式 - 極大化且緊貼 */
+    .ref-thumbnail-container { 
+        width: 100%; 
+        margin-top: 2px; /* 極小的頂部間距，緊貼文字 */
+        display: block;
+    }
+    .ref-thumbnail {
+        width: 100%; 
+        height: auto; 
+        object-fit: contain; 
+        border: 1px solid #444; border-radius: 4px; cursor: zoom-in;
+        transition: 0.2s; background: #000;
+        display: block; /* 消除圖片下方的幽靈留白 */
+    }
+    .ref-thumbnail:hover { border-color: var(--accent); opacity: 0.9; }
+
+    /* 底部播放器 */
+    .bottom-player {
+        height: 70px; background: #000; border-top: 1px solid #333;
+        display: flex; align-items: center; padding: 0 20px; gap: 20px; z-index: 400;
+        flex-shrink: 0;
+    }
+    .play-btn {
+        width: 45px; height: 45px; border-radius: 50%; border: 2px solid #fff;
+        background: transparent; color: #fff; font-size: 18px; cursor: pointer;
+        display: flex; align-items: center; justify-content: center;
+        flex-shrink: 0;
+    }
+    .play-btn:hover { background: #333; }
+
+    .time-display { 
+        font-family: monospace; color: var(--accent); 
+        font-size: 18px; font-weight: bold; width: 60px; text-align: center;
+        text-shadow: 0 0 5px rgba(0, 210, 255, 0.5);
+    }
+
+    .timeline-wrapper { flex: 1; position: relative; height: 40px; display: flex; align-items: center; }
+    .track { width: 100%; height: 6px; background: #333; border-radius: 3px; position: absolute; }
+    .progress { height: 6px; background: var(--accent); width: 0%; border-radius: 3px; position: absolute; pointer-events: none;}
+    .scrubber { width: 100%; height: 100%; position: absolute; opacity: 0; cursor: pointer; }
+    
+    .keyframe {
+        position: absolute; top: 13px; width: 4px; height: 14px; background: #fff; 
+        transform: translateX(-50%); pointer-events: none; opacity: 0.5;
+    }
+
+    /* 燈箱 */
+    #lightbox {
+        display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+        background: rgba(0,0,0,0.9); z-index: 1000; flex-direction: column; align-items: center; justify-content: center;
+        backdrop-filter: blur(5px);
+    }
+    #lightbox img { 
+        max-width: 95%; max-height: 90vh; 
+        border: 1px solid var(--accent); 
+        box-shadow: 0 0 30px rgba(0,0,0,0.8);
+        background: #fff; 
+    }
+    #lb-caption { color: #fff; font-size: 18px; margin-bottom: 15px; font-weight: bold;}
+    
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+    <div class="app-title">TRIANGLE SHAPE</div>
+    <div style="display:flex; gap:10px;">
+        <button class="toggle-score-btn" onclick="toggleScore()" id="score-toggle-btn">
+            🎼 展開總譜
+        </button>
+    </div>
+</div>
+
+<div class="score-drawer" id="score-drawer">
+    <div class="playhead-fixed"></div>
+    <div id="score-container">
+        <img id="score-img" src="score.png" alt="載入 score.png...">
+    </div>
+</div>
+
+<div class="main-workspace" id="workspace">
+    </div>
+
+<div class="bottom-player">
+    <button class="play-btn" id="play-btn" onclick="togglePlay()">▶</button>
+    <div class="time-display" id="time-display">00:00</div>
+    
+    <div class="timeline-wrapper">
+        <div class="track"></div>
+        <div class="progress" id="progress-bar"></div>
+        <div id="keyframes-container"></div>
+        <input type="range" class="scrubber" id="seek-slider" min="0" max="100" value="0">
+    </div>
+</div>
+
+<div id="lightbox" onclick="closeLightbox()">
+    <div id="lb-caption"></div>
+    <img id="lb-img" src="" onclick="event.stopPropagation()"> 
+    <div style="color:#aaa; font-size:14px; margin-top:10px;">(點擊空白處關閉，音樂繼續播放)</div>
+</div>
+
+<audio id="audio"><source src="music.mp3" type="audio/mpeg"></audio>
+
+<script>
+// ===============================================
+// 1. 資料庫
+// ===============================================
+const TOTAL_DURATION = 320; 
+
+// 同步數據 (因為 CSS 鎖定了高度，這些 x 值現在是絕對準確的)
+const syncPoints = [{"t":0,"x":42.727272033691406},{"t":4.83905,"x":91.81817626953125},{"t":39.816969,"x":504.5454406738281},{"t":58.385845,"x":740},{"t":67.590757,"x":777.272705078125},{"t":86.182006,"x":1035.4544677734375},{"t":105.649984,"x":1252.727294921875},{"t":108.666388,"x":1269.0909423828125},{"t":125.211582,"x":1606.3636474609375},{"t":126.908726,"x":1622.727294921875},{"t":130.786093,"x":1680},{"t":135.623122,"x":1717.272705078125},{"t":190.035947,"x":2150}];
+
+const sceneData = [
+    {
+        title: "SCENE 01: 開場前置",
+        desc: "像是劇院要開始一場表演一樣，演員們調音，整體氛圍有一點躁動不確定，還沒有穩定下來。\n介紹各聲部跟整個環境的表演方式，依序從三角形、圓形、正方形、星形。阿修會在正方形的最後產生錯誤。\n世界變化，角色們互相討論爭執。\n先是一段介紹整個世界的變化，再來由三角形發起討論，各個不同的形狀加入之後慢慢地演變成爭執。",
+        startT: 0,
+        events: [
+            { t: 0,  visual: "無", audio: "無" },
+            { t: 34, visual: "開場", audio: "像是劇院要開始一場表演一樣，演員們調音，整體氛圍有一點躁動不確定，還沒有穩定下來。" }
+        ]
+    },
+    {
+        title: "SCENE 02: 角色調音",
+        desc: "三角形開始第一起音...",
+        startT: 40,
+        events: [
+            { t: 40, visual: "三角形開始第一的起音，在此之前三角形需有準備", audio: "music_track_1 三角形起音的節點音型+阿修經過的音型", refImage: "music_track_1.png" },
+            { t: 41, visual: "阿修經過，要笨", audio: "" },
+            { t: 50, visual: "所有人專心調音", audio: "" },
+            { t: 60, visual: "調音完成", audio: "" }
+        ]
+    },
+    {
+        title: "SCENE 03: 表演開始 (賦格)",
+        desc: "表演開始至阿修錯誤",
+        startT: 61,
+        events: [
+            { t: 61, visual: "表演開始至阿修錯誤", audio: "" },
+            { t: 67, visual: "三角形開始，每個形狀都以類似的形式和動作開頭，以展現賦格的精神", audio: "music_track_2 賦格主題的音型", refImage: "music_track_2.png" },
+            { t: 71, visual: "圓形開始(阿修經過)", audio: "music_track_3 阿修經過的音型", refImage: "music_track_3.png" },
+            { t: 76, visual: "正方形開始", audio: "" },
+            { t: 78, visual: "星形開始", audio: "" },
+            { t: 85, visual: "錯誤開始-阿修跳至方形但失敗滑落", audio: "music_track_4 阿修失敗滑落的音型", refImage: "music_track_4.png" }
+        ]
+    },
+    {
+        title: "SCENE 04: 世界變化",
+        desc: "角色們互相討論爭執",
+        startT: 89,
+        events: [
+            { t: 89,  visual: "觀看世界的鏡頭，第一次短暫出現世界的聲音(之後帕薩卡利亞頑固主題)", audio: "第一次短暫出現世界的聲音(之後帕薩卡利亞頑固主題)" },
+            { t: 106, visual: "聚焦在三角形，並由三角形發起討論", audio: "music_track_5 三角形發起討論+圓型的加入激烈程度升級", refImage: "music_track_5.png" },
+            { t: 109, visual: "圓形第一個響應「對!!我剛剛看到...!」的感覺", audio: "" },
+            { t: 117, visual: "討論激烈程度升級", audio: "" },
+            { t: 119, visual: "阿修嘗試加入", audio: "music_track_6 阿修嘗試加入", refImage: "music_track_6.png" },
+            { t: 125, visual: "正方形們模仿剛剛阿修的失敗(好笑但惡劣)", audio: "music_track_7 正方形及其他樂器模仿", refImage: "music_track_7.png" },
+            { t: 126, visual: "其他形狀效仿跟進", audio: "" }
+        ]
+    },
+    {
+        title: "SCENE 05: 三角形的思考",
+        desc: "三角形的獨白",
+        startT: 132,
+        events: [
+            { t: 132, visual: "三角形的思考", audio: "music_track_8 三角形的獨白", refImage: "music_track_8.png" }
+        ]
+    }
+];
+
+let flatEvents = [];
+sceneData.forEach((s, si) => s.events.forEach(e => flatEvents.push({...e, sceneIdx: si})));
+flatEvents.sort((a,b) => a.t - b.t);
+
+// DOM 元素
+const workspace = document.getElementById('workspace');
+const audio = document.getElementById('audio');
+const scoreDrawer = document.getElementById('score-drawer');
+const scoreContainer = document.getElementById('score-container');
+const progressBar = document.getElementById('progress-bar');
+const keyframesContainer = document.getElementById('keyframes-container');
+const seekSlider = document.getElementById('seek-slider');
+const lb = document.getElementById('lightbox');
+const lbImg = document.getElementById('lb-img');
+const lbCaption = document.getElementById('lb-caption');
+
+let isPlaying = false;
+let isScoreOpen = false;
+let isDragging = false;
+let startX;
+let scrollLeft;
+
+// ===============================================
+// 初始化與輔助函式
+// ===============================================
+
+// *** 強力清洗文字函式 ***
+// 用來移除每一行前面的空格、Tab，解決縮排不齊的問題
+function cleanText(str) {
+    if (!str) return "";
+    return str
+        .split('\n')              // 把文字按行切開
+        .map(line => line.trim()) // 把每一行的頭尾空白都砍掉
+        .join('\n');              // 拼回去
+}
+
+function init() {
+    renderWorkspace();
+    renderKeyframes();
+    
+    // 鍵盤控制
+    document.addEventListener('keydown', (e) => {
+        if(e.code === 'Space') { e.preventDefault(); togglePlay(); }
+    });
+
+    // 樂譜拖曳
+    scoreContainer.addEventListener('mousedown', (e) => {
+        if(!isScoreOpen) return;
+        isDragging = true;
+        scoreContainer.classList.add('grabbing');
+        startX = e.pageX - scoreContainer.offsetLeft;
+        scrollLeft = scoreContainer.scrollLeft;
+    });
+    scoreContainer.addEventListener('mouseleave', () => stopDrag());
+    scoreContainer.addEventListener('mouseup', () => stopDrag());
+    scoreContainer.addEventListener('mousemove', (e) => {
+        if(!isDragging) return;
+        e.preventDefault();
+        const x = e.pageX - scoreContainer.offsetLeft;
+        const walk = (x - startX) * 1.5; 
+        scoreContainer.scrollLeft = scrollLeft - walk;
+    });
+
+    // 進度條
+    seekSlider.addEventListener('input', (e) => {
+        const time = (e.target.value / 100) * TOTAL_DURATION;
+        audio.currentTime = time;
+        renderLoop(); 
+    });
+
+    loop();
+}
+
+function stopDrag() {
+    isDragging = false; 
+    scoreContainer.classList.remove('grabbing');
+}
+
+function renderWorkspace() {
+    workspace.innerHTML = '';
+    sceneData.forEach((scene, i) => {
+        const plate = document.createElement('div');
+        plate.className = 'scene-plate';
+        
+        let rowsHtml = '';
+        scene.events.forEach(ev => {
+            let refHtml = '';
+            
+            // 1. 強力清洗文字 (解決粉紅字縮排)
+            let cleanVisual = cleanText(ev.visual);
+            let rawAudio = cleanText(ev.audio);
+            let displayAudio = rawAudio;
+
+            if(ev.refImage) {
+                // 2. 移除 "music_track_x" (使用更強的Regex)
+                // 移除 "music_track_" 後面接數字，再接任意數量的空白
+                displayAudio = displayAudio.replace(/music_track_\d+\s*/g, '');
+                displayAudio = cleanText(displayAudio); // 再次清洗確保無殘留
+                
+                refHtml = `
+                    <div class="ref-thumbnail-container">
+                        <img class="ref-thumbnail" src="${ev.refImage}" 
+                             onclick="openLightbox('${ev.refImage}', ${ev.t}, '${cleanVisual}')"
+                             title="點擊全螢幕並從此處播放">
+                    </div>
+                `;
+            }
+
+            rowsHtml += `
+                <div class="action-row" id="event-${ev.t}" onclick="seek(${ev.t})">
+                    <div class="cell-time">${formatTime(ev.t)}</div>
+                    <div class="cell-visual">${cleanVisual}</div>
+                    <div class="cell-audio">
+                        <div>${displayAudio}</div>
+                        ${refHtml}
+                    </div>
+                </div>
+            `;
+        });
+
+        plate.innerHTML = `
+            <div class="col-left">
+                <div class="sticky-wrapper">
+                    <div class="scene-badge">SCENE 0${i+1}</div>
+                    <div class="scene-header">${scene.title}</div>
+                    <div class="scene-desc">${cleanText(scene.desc)}</div>
+                </div>
+            </div>
+            <div class="col-right">
+                ${rowsHtml}
+            </div>
+        `;
+        workspace.appendChild(plate);
+    });
+}
+
+function renderKeyframes() {
+    keyframesContainer.innerHTML = '';
+    flatEvents.forEach(ev => {
+        const pct = (ev.t / TOTAL_DURATION) * 100;
+        const k = document.createElement('div');
+        k.className = 'keyframe';
+        k.style.left = pct + "%";
+        keyframesContainer.appendChild(k);
+    });
+}
+
+// ===============================================
+// 播放與燈箱
+// ===============================================
+window.openLightbox = function(src, seekTime, title) {
+    if(event) event.stopPropagation();
+    lbImg.src = src;
+    lbCaption.innerText = title + " (" + formatTime(seekTime) + ")";
+    lb.style.display = 'flex';
+    if(seekTime !== undefined) {
+        audio.currentTime = seekTime;
+        audio.play().then(() => {
+            isPlaying = true;
+            document.getElementById('play-btn').innerText = "⏸";
+        }).catch(e => console.log("Auto-play blocked", e));
+    }
+}
+window.closeLightbox = function() { lb.style.display = 'none'; }
+
+window.togglePlay = function() {
+    if(audio.paused) { 
+        audio.play(); isPlaying = true; document.getElementById('play-btn').innerText = "⏸"; 
+    } else { 
+        audio.pause(); isPlaying = false; document.getElementById('play-btn').innerText = "▶"; 
+    }
+}
+window.seek = function(t) {
+    audio.currentTime = t;
+    if(!isPlaying) renderLoop(); 
+}
+window.toggleScore = function() {
+    isScoreOpen = !isScoreOpen;
+    const btn = document.getElementById('score-toggle-btn');
+    const drawer = document.getElementById('score-drawer');
+    if(isScoreOpen) {
+        drawer.classList.add('open'); btn.classList.add('active'); btn.innerHTML = `🎼 收起總譜`;
+    } else {
+        drawer.classList.remove('open'); btn.classList.remove('active'); btn.innerHTML = `🎼 展開總譜`;
+    }
+}
+
+// ===============================================
+// 渲染迴圈
+// ===============================================
+function loop() {
+    requestAnimationFrame(loop);
+    renderLoop();
+}
+
+function renderLoop() {
+    const t = audio.currentTime;
+    document.getElementById('time-display').innerText = formatTime(t);
+    
+    const pct = (t / TOTAL_DURATION) * 100;
+    progressBar.style.width = pct + "%";
+    
+    if(document.activeElement !== seekSlider) seekSlider.value = pct;
+    
+    if(isScoreOpen && !isDragging && !audio.paused) {
+        syncScrollScore(t);
+    }
+
+    highlightScript(t);
+}
+
+function syncScrollScore(time) {
+    if(syncPoints.length < 2) return;
+    let p1 = syncPoints[0], p2 = syncPoints[syncPoints.length - 1];
+
+    if(time > p2.t) { scoreContainer.scrollLeft = p2.x; return; }
+
+    for (let i = 0; i < syncPoints.length - 1; i++) {
+        if (time >= syncPoints[i].t && time < syncPoints[i+1].t) { 
+            p1 = syncPoints[i]; p2 = syncPoints[i+1]; break; 
+        }
+    }
+    let percent = 0;
+    if (p2.t !== p1.t) percent = (time - p1.t) / (p2.t - p1.t);
+    scoreContainer.scrollLeft = p1.x + (p2.x - p1.x) * percent;
+}
+
+function highlightScript(time) {
+    const rows = document.querySelectorAll('.action-row');
+    rows.forEach((r, i) => {
+        const evT = flatEvents[i].t;
+        const nextT = flatEvents[i+1] ? flatEvents[i+1].t : TOTAL_DURATION;
+        
+        if(time >= evT && time < nextT) {
+            if(!r.classList.contains('active')) {
+                document.querySelectorAll('.action-row.active').forEach(el => el.classList.remove('active'));
+                r.classList.add('active');
+                if(isPlaying) {
+                   r.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
+            }
+        }
+    });
+}
+
+function formatTime(s) {
+    const m = Math.floor(s/60);
+    const sec = Math.floor(s%60);
+    return `${m}:${sec.toString().padStart(2,'0')}`;
+}
+
+init();
+</script>
+</body>
+</html>
